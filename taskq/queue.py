@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     payload TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'ready',
     created_at REAL NOT NULL
 );
@@ -19,10 +20,12 @@ class Queue:
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.executescript(SCHEMA)
 
-    def put(self, name, payload=None):
+    def put(self, name, payload=None, priority=0):
+        # bigger priority goes first
         cur = self.conn.execute(
-            "INSERT INTO jobs (name, payload, created_at) VALUES (?, ?, ?)",
-            (name, json.dumps(payload), time.time()),
+            "INSERT INTO jobs (name, payload, priority, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (name, json.dumps(payload), priority, time.time()),
         )
         return cur.lastrowid
 
@@ -32,7 +35,7 @@ class Queue:
         try:
             row = self.conn.execute(
                 "SELECT id, name, payload FROM jobs WHERE status = 'ready' "
-                "ORDER BY id LIMIT 1"
+                "ORDER BY priority DESC, id LIMIT 1"
             ).fetchone()
             if row is None:
                 self.conn.execute("COMMIT")

@@ -28,3 +28,11 @@ def test_fifo():
     q.put("second")
     assert q.get()["name"] == "first"
     assert q.get()["name"] == "second"
+
+
+def test_priority():
+    q = Queue(":memory:")
+    q.put("low")
+    q.put("high", priority=10)
+    q.put("mid", priority=5)
+    assert [q.get()["name"] for _ in range(3)] == ["high", "mid", "low"]
