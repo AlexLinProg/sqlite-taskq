@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 class Queue:
     def __init__(self, path):
-        self.conn = sqlite3.connect(path)
+        # autocommit, transactions are opened by hand where needed
+        self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.executescript(SCHEMA)
 
     def put(self, name, payload=None):
@@ -23,8 +24,30 @@ class Queue:
             "INSERT INTO jobs (name, payload, created_at) VALUES (?, ?, ?)",
             (name, json.dumps(payload), time.time()),
         )
-        self.conn.commit()
         return cur.lastrowid
+
+    def get(self):
+        # BEGIN IMMEDIATE so two workers can't take the same job
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = self.conn.execute(
+                "SELECT id, name, payload FROM jobs WHERE status = 'ready' "
+                "ORDER BY id LIMIT 1"
+            ).fetchone()
+            if row is None:
+                self.conn.execute("COMMIT")
+                return None
+            self.conn.execute(
+                "UPDATE jobs SET status = 'running' WHERE id = ?", (row[0],)
+            )
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+        return {"id": row[0], "name": row[1], "payload": json.loads(row[2])}
+
+    def ack(self, job_id):
+        self.conn.execute("UPDATE jobs SET status = 'done' WHERE id = ?", (job_id,))
 
     def close(self):
         self.conn.close()
