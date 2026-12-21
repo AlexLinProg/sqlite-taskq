@@ -9,23 +9,30 @@ CREATE TABLE IF NOT EXISTS jobs (
     payload TEXT NOT NULL,
     priority INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'ready',
+    run_at REAL NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (status, priority DESC, run_at);
 """
 
 
 class Queue:
-    def __init__(self, path):
+    def __init__(self, path, clock=time.time):
+        # clock can be replaced in tests, so we don't need sleep()
+        self.clock = clock
         # autocommit, transactions are opened by hand where needed
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.executescript(SCHEMA)
 
-    def put(self, name, payload=None, priority=0):
+    def put(self, name, payload=None, priority=0, delay=0, run_at=None):
         # bigger priority goes first
+        now = self.clock()
+        if run_at is None:
+            run_at = now + delay
         cur = self.conn.execute(
-            "INSERT INTO jobs (name, payload, priority, created_at) "
-            "VALUES (?, ?, ?, ?)",
-            (name, json.dumps(payload), priority, time.time()),
+            "INSERT INTO jobs (name, payload, priority, run_at, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (name, json.dumps(payload), priority, run_at, now),
         )
         return cur.lastrowid
 
@@ -34,8 +41,10 @@ class Queue:
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             row = self.conn.execute(
-                "SELECT id, name, payload FROM jobs WHERE status = 'ready' "
-                "ORDER BY priority DESC, id LIMIT 1"
+                "SELECT id, name, payload FROM jobs "
+                "WHERE status = 'ready' AND run_at <= ? "
+                "ORDER BY priority DESC, run_at, id LIMIT 1",
+                (self.clock(),),
             ).fetchone()
             if row is None:
                 self.conn.execute("COMMIT")

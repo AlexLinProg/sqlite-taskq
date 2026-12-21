@@ -36,3 +36,30 @@ def test_priority():
     q.put("high", priority=10)
     q.put("mid", priority=5)
     assert [q.get()["name"] for _ in range(3)] == ["high", "mid", "low"]
+
+
+class FakeClock:
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def test_delay():
+    clock = FakeClock()
+    q = Queue(":memory:", clock=clock)
+    q.put("later", delay=60)
+    assert q.get() is None
+    clock.now += 61
+    assert q.get()["name"] == "later"
+
+
+def test_run_at():
+    clock = FakeClock()
+    q = Queue(":memory:", clock=clock)
+    q.put("at", run_at=1500)
+    clock.now = 1499
+    assert q.get() is None
+    clock.now = 1500
+    assert q.get()["name"] == "at"
