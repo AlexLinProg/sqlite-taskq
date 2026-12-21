@@ -1,0 +1,30 @@
+from taskq import Queue
+
+
+def test_put_and_get():
+    q = Queue(":memory:")
+    job_id = q.put("hello", {"n": 1})
+    job = q.get()
+    assert job["id"] == job_id
+    assert job["name"] == "hello"
+    assert job["payload"] == {"n": 1}
+
+
+def test_get_empty():
+    q = Queue(":memory:")
+    assert q.get() is None
+
+
+def test_job_is_taken_once():
+    q = Queue(":memory:")
+    q.put("a")
+    assert q.get() is not None
+    assert q.get() is None
+
+
+def test_fifo():
+    q = Queue(":memory:")
+    q.put("first")
+    q.put("second")
+    assert q.get()["name"] == "first"
+    assert q.get()["name"] == "second"
