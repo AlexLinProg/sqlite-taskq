@@ -20,7 +20,9 @@ CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (status, priority DESC, run_at);
 
 
 class Queue:
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, backoff=5, max_backoff=3600, clock=time.time):
+        self.backoff = backoff
+        self.max_backoff = max_backoff
         # clock can be replaced in tests, so we don't need sleep()
         self.clock = clock
         # autocommit, transactions are opened by hand where needed
@@ -67,7 +69,7 @@ class Queue:
     def ack(self, job_id):
         self.conn.execute("UPDATE jobs SET status = 'done' WHERE id = ?", (job_id,))
 
-    def fail(self, job_id, error=None, retry_in=5):
+    def fail(self, job_id, error=None, retry_in=None):
         # put the job back, or give up after max_attempts
         row = self.conn.execute(
             "SELECT attempts, max_attempts FROM jobs WHERE id = ?", (job_id,)
@@ -81,6 +83,9 @@ class Queue:
                 (error, job_id),
             )
         else:
+            if retry_in is None:
+                # 5s, 10s, 20s, 40s ... but not more than max_backoff
+                retry_in = min(self.backoff * 2 ** (attempts - 1), self.max_backoff)
             self.conn.execute(
                 "UPDATE jobs SET status = 'ready', last_error = ?, run_at = ? "
                 "WHERE id = ?",

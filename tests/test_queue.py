@@ -86,3 +86,28 @@ def test_fail_gives_up():
     assert q.get() is None
     status = q.conn.execute("SELECT status FROM jobs").fetchone()[0]
     assert status == "failed"
+
+
+def test_backoff_grows():
+    clock = FakeClock()
+    q = Queue(":memory:", backoff=10, clock=clock)
+    q.put("flaky", max_attempts=5)
+    waits = []
+    for _ in range(3):
+        job = q.get()
+        q.fail(job["id"], "boom")
+        run_at = q.conn.execute("SELECT run_at FROM jobs").fetchone()[0]
+        waits.append(run_at - clock.now)
+        clock.now = run_at
+    assert waits == [10, 20, 40]
+
+
+def test_backoff_has_limit():
+    clock = FakeClock()
+    q = Queue(":memory:", backoff=10, max_backoff=15, clock=clock)
+    q.put("flaky", max_attempts=5)
+    for _ in range(2):
+        job = q.get()
+        q.fail(job["id"])
+        clock.now = q.conn.execute("SELECT run_at FROM jobs").fetchone()[0]
+    assert clock.now == 1000 + 10 + 15
