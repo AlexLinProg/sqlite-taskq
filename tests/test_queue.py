@@ -63,3 +63,26 @@ def test_run_at():
     assert q.get() is None
     clock.now = 1500
     assert q.get()["name"] == "at"
+
+
+def test_fail_retries_later():
+    clock = FakeClock()
+    q = Queue(":memory:", clock=clock)
+    q.put("flaky")
+    job = q.get()
+    q.fail(job["id"], "boom", retry_in=10)
+    assert q.get() is None
+    clock.now += 10
+    assert q.get()["id"] == job["id"]
+
+
+def test_fail_gives_up():
+    clock = FakeClock()
+    q = Queue(":memory:", clock=clock)
+    q.put("bad", max_attempts=2)
+    for _ in range(2):
+        job = q.get()
+        q.fail(job["id"], "boom", retry_in=0)
+    assert q.get() is None
+    status = q.conn.execute("SELECT status FROM jobs").fetchone()[0]
+    assert status == "failed"

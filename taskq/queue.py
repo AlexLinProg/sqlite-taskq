@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     payload TEXT NOT NULL,
     priority INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'ready',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    last_error TEXT,
     run_at REAL NOT NULL,
     created_at REAL NOT NULL
 );
@@ -24,15 +27,16 @@ class Queue:
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.executescript(SCHEMA)
 
-    def put(self, name, payload=None, priority=0, delay=0, run_at=None):
+    def put(self, name, payload=None, priority=0, delay=0, run_at=None,
+            max_attempts=3):
         # bigger priority goes first
         now = self.clock()
         if run_at is None:
             run_at = now + delay
         cur = self.conn.execute(
-            "INSERT INTO jobs (name, payload, priority, run_at, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (name, json.dumps(payload), priority, run_at, now),
+            "INSERT INTO jobs (name, payload, priority, max_attempts, run_at, "
+            "created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, json.dumps(payload), priority, max_attempts, run_at, now),
         )
         return cur.lastrowid
 
@@ -50,7 +54,9 @@ class Queue:
                 self.conn.execute("COMMIT")
                 return None
             self.conn.execute(
-                "UPDATE jobs SET status = 'running' WHERE id = ?", (row[0],)
+                "UPDATE jobs SET status = 'running', attempts = attempts + 1 "
+                "WHERE id = ?",
+                (row[0],),
             )
             self.conn.execute("COMMIT")
         except Exception:
@@ -60,6 +66,26 @@ class Queue:
 
     def ack(self, job_id):
         self.conn.execute("UPDATE jobs SET status = 'done' WHERE id = ?", (job_id,))
+
+    def fail(self, job_id, error=None, retry_in=5):
+        # put the job back, or give up after max_attempts
+        row = self.conn.execute(
+            "SELECT attempts, max_attempts FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        if row is None:
+            return
+        attempts, max_attempts = row
+        if attempts >= max_attempts:
+            self.conn.execute(
+                "UPDATE jobs SET status = 'failed', last_error = ? WHERE id = ?",
+                (error, job_id),
+            )
+        else:
+            self.conn.execute(
+                "UPDATE jobs SET status = 'ready', last_error = ?, run_at = ? "
+                "WHERE id = ?",
+                (error, self.clock() + retry_in, job_id),
+            )
 
     def close(self):
         self.conn.close()
