@@ -111,3 +111,26 @@ def test_backoff_has_limit():
         q.fail(job["id"])
         clock.now = q.conn.execute("SELECT run_at FROM jobs").fetchone()[0]
     assert clock.now == 1000 + 10 + 15
+
+
+def test_stuck_job_comes_back():
+    clock = FakeClock()
+    q = Queue(":memory:", lease=30, clock=clock)
+    q.put("slow")
+    job = q.get()
+    clock.now += 10
+    assert q.get() is None
+    clock.now += 21
+    again = q.get()
+    assert again["id"] == job["id"]
+
+
+def test_stuck_job_fails_after_max_attempts():
+    clock = FakeClock()
+    q = Queue(":memory:", lease=30, clock=clock)
+    q.put("slow", max_attempts=1)
+    q.get()
+    clock.now += 31
+    assert q.get() is None
+    row = q.conn.execute("SELECT status, last_error FROM jobs").fetchone()
+    assert row == ("failed", "lease expired")

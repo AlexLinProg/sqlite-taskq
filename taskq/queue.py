@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     max_attempts INTEGER NOT NULL DEFAULT 3,
     last_error TEXT,
     run_at REAL NOT NULL,
+    locked_until REAL,
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (status, priority DESC, run_at);
@@ -20,7 +21,10 @@ CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (status, priority DESC, run_at);
 
 
 class Queue:
-    def __init__(self, path, backoff=5, max_backoff=3600, clock=time.time):
+    def __init__(self, path, lease=300, backoff=5, max_backoff=3600,
+                 clock=time.time):
+        # lease: how long a worker can hold a job before we think it died
+        self.lease = lease
         self.backoff = backoff
         self.max_backoff = max_backoff
         # clock can be replaced in tests, so we don't need sleep()
@@ -46,25 +50,41 @@ class Queue:
         # BEGIN IMMEDIATE so two workers can't take the same job
         self.conn.execute("BEGIN IMMEDIATE")
         try:
+            now = self.clock()
+            self._release_stuck(now)
             row = self.conn.execute(
                 "SELECT id, name, payload FROM jobs "
                 "WHERE status = 'ready' AND run_at <= ? "
                 "ORDER BY priority DESC, run_at, id LIMIT 1",
-                (self.clock(),),
+                (now,),
             ).fetchone()
             if row is None:
                 self.conn.execute("COMMIT")
                 return None
             self.conn.execute(
-                "UPDATE jobs SET status = 'running', attempts = attempts + 1 "
-                "WHERE id = ?",
-                (row[0],),
+                "UPDATE jobs SET status = 'running', attempts = attempts + 1, "
+                "locked_until = ? WHERE id = ?",
+                (now + self.lease, row[0]),
             )
             self.conn.execute("COMMIT")
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
         return {"id": row[0], "name": row[1], "payload": json.loads(row[2])}
+
+    def _release_stuck(self, now):
+        # worker took the job and never came back (crash, power off ...)
+        self.conn.execute(
+            "UPDATE jobs SET status = 'failed', last_error = 'lease expired' "
+            "WHERE status = 'running' AND locked_until < ? "
+            "AND attempts >= max_attempts",
+            (now,),
+        )
+        self.conn.execute(
+            "UPDATE jobs SET status = 'ready', last_error = 'lease expired' "
+            "WHERE status = 'running' AND locked_until < ?",
+            (now,),
+        )
 
     def ack(self, job_id):
         self.conn.execute("UPDATE jobs SET status = 'done' WHERE id = ?", (job_id,))
