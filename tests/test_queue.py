@@ -1,5 +1,7 @@
 from taskq import Queue
 
+from conftest import FakeClock
+
 
 def test_put_and_get():
     q = Queue(":memory:")
@@ -36,14 +38,6 @@ def test_priority():
     q.put("high", priority=10)
     q.put("mid", priority=5)
     assert [q.get()["name"] for _ in range(3)] == ["high", "mid", "low"]
-
-
-class FakeClock:
-    def __init__(self, now=1000.0):
-        self.now = now
-
-    def __call__(self):
-        return self.now
 
 
 def test_delay():
