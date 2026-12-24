@@ -7,9 +7,9 @@ def test_put_and_get():
     q = Queue(":memory:")
     job_id = q.put("hello", {"n": 1})
     job = q.get()
-    assert job["id"] == job_id
-    assert job["name"] == "hello"
-    assert job["payload"] == {"n": 1}
+    assert job.id == job_id
+    assert job.name == "hello"
+    assert job.payload == {"n": 1}
 
 
 def test_get_empty():
@@ -28,8 +28,8 @@ def test_fifo():
     q = Queue(":memory:")
     q.put("first")
     q.put("second")
-    assert q.get()["name"] == "first"
-    assert q.get()["name"] == "second"
+    assert q.get().name == "first"
+    assert q.get().name == "second"
 
 
 def test_priority():
@@ -37,7 +37,7 @@ def test_priority():
     q.put("low")
     q.put("high", priority=10)
     q.put("mid", priority=5)
-    assert [q.get()["name"] for _ in range(3)] == ["high", "mid", "low"]
+    assert [q.get().name for _ in range(3)] == ["high", "mid", "low"]
 
 
 def test_delay():
@@ -46,7 +46,7 @@ def test_delay():
     q.put("later", delay=60)
     assert q.get() is None
     clock.now += 61
-    assert q.get()["name"] == "later"
+    assert q.get().name == "later"
 
 
 def test_run_at():
@@ -56,7 +56,7 @@ def test_run_at():
     clock.now = 1499
     assert q.get() is None
     clock.now = 1500
-    assert q.get()["name"] == "at"
+    assert q.get().name == "at"
 
 
 def test_fail_retries_later():
@@ -64,10 +64,10 @@ def test_fail_retries_later():
     q = Queue(":memory:", clock=clock)
     q.put("flaky")
     job = q.get()
-    q.fail(job["id"], "boom", retry_in=10)
+    q.fail(job.id, "boom", retry_in=10)
     assert q.get() is None
     clock.now += 10
-    assert q.get()["id"] == job["id"]
+    assert q.get().id == job.id
 
 
 def test_fail_gives_up():
@@ -76,7 +76,7 @@ def test_fail_gives_up():
     q.put("bad", max_attempts=2)
     for _ in range(2):
         job = q.get()
-        q.fail(job["id"], "boom", retry_in=0)
+        q.fail(job.id, "boom", retry_in=0)
     assert q.get() is None
     status = q.conn.execute("SELECT status FROM jobs").fetchone()[0]
     assert status == "failed"
@@ -89,7 +89,7 @@ def test_backoff_grows():
     waits = []
     for _ in range(3):
         job = q.get()
-        q.fail(job["id"], "boom")
+        q.fail(job.id, "boom")
         run_at = q.conn.execute("SELECT run_at FROM jobs").fetchone()[0]
         waits.append(run_at - clock.now)
         clock.now = run_at
@@ -102,7 +102,7 @@ def test_backoff_has_limit():
     q.put("flaky", max_attempts=5)
     for _ in range(2):
         job = q.get()
-        q.fail(job["id"])
+        q.fail(job.id)
         clock.now = q.conn.execute("SELECT run_at FROM jobs").fetchone()[0]
     assert clock.now == 1000 + 10 + 15
 
@@ -116,7 +116,7 @@ def test_stuck_job_comes_back():
     assert q.get() is None
     clock.now += 21
     again = q.get()
-    assert again["id"] == job["id"]
+    assert again.id == job.id
 
 
 def test_stuck_job_fails_after_max_attempts():

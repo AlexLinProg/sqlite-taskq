@@ -2,6 +2,8 @@ import json
 import sqlite3
 import time
 
+from .job import Job
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,7 +55,8 @@ class Queue:
             now = self.clock()
             self._release_stuck(now)
             row = self.conn.execute(
-                "SELECT id, name, payload FROM jobs "
+                "SELECT id, name, payload, priority, attempts, max_attempts, "
+                "last_error FROM jobs "
                 "WHERE status = 'ready' AND run_at <= ? "
                 "ORDER BY priority DESC, run_at, id LIMIT 1",
                 (now,),
@@ -70,7 +73,15 @@ class Queue:
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
-        return {"id": row[0], "name": row[1], "payload": json.loads(row[2])}
+        return Job(
+            id=row[0],
+            name=row[1],
+            payload=json.loads(row[2]),
+            priority=row[3],
+            attempts=row[4] + 1,
+            max_attempts=row[5],
+            last_error=row[6],
+        )
 
     def _release_stuck(self, now):
         # worker took the job and never came back (crash, power off ...)
