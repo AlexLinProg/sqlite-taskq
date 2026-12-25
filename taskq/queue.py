@@ -97,31 +97,32 @@ class Queue:
             (now,),
         )
 
-    def ack(self, job_id):
-        self.conn.execute("UPDATE jobs SET status = 'done' WHERE id = ?", (job_id,))
+    def ack(self, job):
+        # returns False if the job is not ours anymore (lease expired and
+        # somebody else took it)
+        cur = self.conn.execute(
+            "UPDATE jobs SET status = 'done', locked_until = NULL "
+            "WHERE id = ? AND status = 'running' AND attempts = ?",
+            (job.id, job.attempts),
+        )
+        return cur.rowcount == 1
 
-    def fail(self, job_id, error=None, retry_in=None):
+    def fail(self, job, error=None, retry_in=None):
         # put the job back, or give up after max_attempts
-        row = self.conn.execute(
-            "SELECT attempts, max_attempts FROM jobs WHERE id = ?", (job_id,)
-        ).fetchone()
-        if row is None:
-            return
-        attempts, max_attempts = row
-        if attempts >= max_attempts:
-            self.conn.execute(
-                "UPDATE jobs SET status = 'failed', last_error = ? WHERE id = ?",
-                (error, job_id),
-            )
+        if job.attempts >= job.max_attempts:
+            status, run_at = "failed", None
         else:
             if retry_in is None:
                 # 5s, 10s, 20s, 40s ... but not more than max_backoff
-                retry_in = min(self.backoff * 2 ** (attempts - 1), self.max_backoff)
-            self.conn.execute(
-                "UPDATE jobs SET status = 'ready', last_error = ?, run_at = ? "
-                "WHERE id = ?",
-                (error, self.clock() + retry_in, job_id),
-            )
+                retry_in = min(self.backoff * 2 ** (job.attempts - 1), self.max_backoff)
+            status, run_at = "ready", self.clock() + retry_in
+        cur = self.conn.execute(
+            "UPDATE jobs SET status = ?, last_error = ?, "
+            "run_at = COALESCE(?, run_at), locked_until = NULL "
+            "WHERE id = ? AND status = 'running' AND attempts = ?",
+            (status, error, run_at, job.id, job.attempts),
+        )
+        return cur.rowcount == 1
 
     def close(self):
         self.conn.close()

@@ -64,7 +64,7 @@ def test_fail_retries_later():
     q = Queue(":memory:", clock=clock)
     q.put("flaky")
     job = q.get()
-    q.fail(job.id, "boom", retry_in=10)
+    q.fail(job, "boom", retry_in=10)
     assert q.get() is None
     clock.now += 10
     assert q.get().id == job.id
@@ -76,7 +76,7 @@ def test_fail_gives_up():
     q.put("bad", max_attempts=2)
     for _ in range(2):
         job = q.get()
-        q.fail(job.id, "boom", retry_in=0)
+        q.fail(job, "boom", retry_in=0)
     assert q.get() is None
     status = q.conn.execute("SELECT status FROM jobs").fetchone()[0]
     assert status == "failed"
@@ -89,7 +89,7 @@ def test_backoff_grows():
     waits = []
     for _ in range(3):
         job = q.get()
-        q.fail(job.id, "boom")
+        q.fail(job, "boom")
         run_at = q.conn.execute("SELECT run_at FROM jobs").fetchone()[0]
         waits.append(run_at - clock.now)
         clock.now = run_at
@@ -102,7 +102,7 @@ def test_backoff_has_limit():
     q.put("flaky", max_attempts=5)
     for _ in range(2):
         job = q.get()
-        q.fail(job.id)
+        q.fail(job)
         clock.now = q.conn.execute("SELECT run_at FROM jobs").fetchone()[0]
     assert clock.now == 1000 + 10 + 15
 
@@ -128,3 +128,25 @@ def test_stuck_job_fails_after_max_attempts():
     assert q.get() is None
     row = q.conn.execute("SELECT status, last_error FROM jobs").fetchone()
     assert row == ("failed", "lease expired")
+
+
+def test_ack_after_lease_lost():
+    clock = FakeClock()
+    q = Queue(":memory:", lease=30, clock=clock)
+    q.put("slow")
+    first = q.get()
+    clock.now += 31
+    second = q.get()
+    assert q.ack(first) is False
+    assert q.ack(second) is True
+
+
+def test_fail_after_lease_lost():
+    clock = FakeClock()
+    q = Queue(":memory:", lease=30, clock=clock)
+    q.put("slow")
+    first = q.get()
+    clock.now += 31
+    second = q.get()
+    assert q.fail(first, "late") is False
+    assert q.ack(second) is True
