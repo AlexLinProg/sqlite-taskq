@@ -35,7 +35,10 @@ class Queue:
         # clock can be replaced in tests, so we don't need sleep()
         self.clock = clock
         # autocommit, transactions are opened by hand where needed
-        self.conn = sqlite3.connect(path, isolation_level=None)
+        self.conn = sqlite3.connect(path, isolation_level=None, timeout=30)
+        # WAL lets readers work while a worker writes
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
 
     def put(self, name, payload=None, priority=0, delay=0, run_at=None,
