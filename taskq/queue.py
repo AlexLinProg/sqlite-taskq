@@ -114,9 +114,9 @@ class Queue:
         )
         return cur.rowcount == 1
 
-    def fail(self, job, error=None, retry_in=None):
+    def fail(self, job, error=None, retry_in=None, retry=True):
         # put the job back, or give up after max_attempts
-        if job.attempts >= job.max_attempts:
+        if not retry or job.attempts >= job.max_attempts:
             status, run_at = "failed", None
         else:
             if retry_in is None:

@@ -1,4 +1,7 @@
+import logging
 import time
+
+log = logging.getLogger("taskq")
 
 
 class Worker:
@@ -19,8 +22,19 @@ class Worker:
         job = self.queue.get()
         if job is None:
             return False
-        self.handlers[job.name](job.payload)
-        self.queue.ack(job)
+        handler = self.handlers.get(job.name)
+        if handler is None:
+            # no point to retry, nobody knows this task
+            log.error("no handler for job %s (%s)", job.id, job.name)
+            self.queue.fail(job, "no handler for " + job.name, retry=False)
+            return True
+        try:
+            handler(job.payload)
+        except Exception as e:
+            log.exception("job %s (%s) failed", job.id, job.name)
+            self.queue.fail(job, "%s: %s" % (type(e).__name__, e))
+        else:
+            self.queue.ack(job)
         return True
 
     def run(self):

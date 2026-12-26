@@ -28,3 +28,28 @@ def test_task_with_custom_name():
     q.put("send_email", {"to": "bob@example.com"})
     w.run_one()
     assert seen == ["bob@example.com"]
+
+
+def status(q):
+    return q.conn.execute("SELECT status, last_error FROM jobs").fetchone()
+
+
+def test_task_error_goes_to_retry():
+    q = Queue(":memory:")
+    w = Worker(q)
+
+    @w.task()
+    def broken(payload):
+        raise ValueError("bad input")
+
+    q.put("broken")
+    w.run_one()
+    assert status(q) == ("ready", "ValueError: bad input")
+
+
+def test_unknown_task_fails_at_once():
+    q = Queue(":memory:")
+    w = Worker(q)
+    q.put("nobody_knows_me", max_attempts=5)
+    w.run_one()
+    assert status(q) == ("failed", "no handler for nobody_knows_me")
