@@ -7,6 +7,7 @@ from .job import Job
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    queue TEXT NOT NULL DEFAULT 'default',
     name TEXT NOT NULL,
     payload TEXT NOT NULL,
     priority INTEGER NOT NULL DEFAULT 0,
@@ -18,13 +19,15 @@ CREATE TABLE IF NOT EXISTS jobs (
     locked_until REAL,
     created_at REAL NOT NULL
 );
-CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (status, priority DESC, run_at);
+CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (queue, status, priority DESC, run_at);
 """
 
 
 class Queue:
-    def __init__(self, path, lease=300, backoff=5, max_backoff=3600,
+    def __init__(self, path, name="default", lease=300, backoff=5, max_backoff=3600,
                  clock=time.time):
+        # several queues can live in one db file, name tells them apart
+        self.name = name
         # lease: how long a worker can hold a job before we think it died
         self.lease = lease
         self.backoff = backoff
@@ -42,9 +45,10 @@ class Queue:
         if run_at is None:
             run_at = now + delay
         cur = self.conn.execute(
-            "INSERT INTO jobs (name, payload, priority, max_attempts, run_at, "
-            "created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (name, json.dumps(payload), priority, max_attempts, run_at, now),
+            "INSERT INTO jobs (queue, name, payload, priority, max_attempts, "
+            "run_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (self.name, name, json.dumps(payload), priority, max_attempts,
+             run_at, now),
         )
         return cur.lastrowid
 
@@ -57,9 +61,9 @@ class Queue:
             row = self.conn.execute(
                 "SELECT id, name, payload, priority, attempts, max_attempts, "
                 "last_error FROM jobs "
-                "WHERE status = 'ready' AND run_at <= ? "
+                "WHERE queue = ? AND status = 'ready' AND run_at <= ? "
                 "ORDER BY priority DESC, run_at, id LIMIT 1",
-                (now,),
+                (self.name, now),
             ).fetchone()
             if row is None:
                 self.conn.execute("COMMIT")
@@ -87,14 +91,14 @@ class Queue:
         # worker took the job and never came back (crash, power off ...)
         self.conn.execute(
             "UPDATE jobs SET status = 'failed', last_error = 'lease expired' "
-            "WHERE status = 'running' AND locked_until < ? "
+            "WHERE queue = ? AND status = 'running' AND locked_until < ? "
             "AND attempts >= max_attempts",
-            (now,),
+            (self.name, now),
         )
         self.conn.execute(
             "UPDATE jobs SET status = 'ready', last_error = 'lease expired' "
-            "WHERE status = 'running' AND locked_until < ?",
-            (now,),
+            "WHERE queue = ? AND status = 'running' AND locked_until < ?",
+            (self.name, now),
         )
 
     def ack(self, job):

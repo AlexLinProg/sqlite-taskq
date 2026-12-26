@@ -150,3 +150,14 @@ def test_fail_after_lease_lost():
     second = q.get()
     assert q.fail(first, "late") is False
     assert q.ack(second) is True
+
+
+def test_named_queues(tmp_path):
+    db = str(tmp_path / "jobs.db")
+    emails = Queue(db, name="emails")
+    reports = Queue(db, name="reports")
+    emails.put("send")
+    reports.put("build")
+    assert reports.get().name == "build"
+    assert reports.get() is None
+    assert emails.get().name == "send"
