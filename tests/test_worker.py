@@ -53,3 +53,35 @@ def test_unknown_task_fails_at_once():
     q.put("nobody_knows_me", max_attempts=5)
     w.run_one()
     assert status(q) == ("failed", "no handler for nobody_knows_me")
+
+
+def test_burst_runs_all_and_returns():
+    q = Queue(":memory:")
+    w = Worker(q)
+    seen = []
+
+    @w.task()
+    def add(payload):
+        seen.append(payload)
+
+    for i in range(5):
+        q.put("add", i)
+    w.run(burst=True)
+    assert seen == [0, 1, 2, 3, 4]
+
+
+def test_stop_from_task():
+    q = Queue(":memory:")
+    w = Worker(q, poll_interval=0.01)
+    seen = []
+
+    @w.task()
+    def add(payload):
+        seen.append(payload)
+        if payload == 2:
+            w.stop()
+
+    for i in range(5):
+        q.put("add", i)
+    w.run()
+    assert seen == [0, 1, 2]

@@ -1,5 +1,5 @@
 import logging
-import time
+import threading
 
 log = logging.getLogger("taskq")
 
@@ -9,6 +9,7 @@ class Worker:
         self.queue = queue
         self.poll_interval = poll_interval
         self.handlers = {}
+        self._stop = threading.Event()
 
     def task(self, name=None):
         # @worker.task() or @worker.task("send_email")
@@ -37,7 +38,20 @@ class Worker:
             self.queue.ack(job)
         return True
 
-    def run(self):
-        while True:
-            if not self.run_one():
-                time.sleep(self.poll_interval)
+    def run(self, burst=False):
+        # burst=True: work until the queue is empty and return
+        # (handy for cron scripts and tests)
+        self._stop.clear()
+        try:
+            while not self._stop.is_set():
+                if self.run_one():
+                    continue
+                if burst:
+                    break
+                self._stop.wait(self.poll_interval)
+        except KeyboardInterrupt:
+            log.info("stopped by Ctrl+C")
+
+    def stop(self):
+        # can be called from another thread or from a task
+        self._stop.set()
