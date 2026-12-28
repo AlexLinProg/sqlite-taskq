@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     last_error TEXT,
     run_at REAL NOT NULL,
     locked_until REAL,
+    finished_at REAL,
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (queue, status, priority DESC, run_at);
@@ -93,8 +94,8 @@ class Queue:
     def _release_stuck(self, now):
         # worker took the job and never came back (crash, power off ...)
         self.conn.execute(
-            "UPDATE jobs SET status = 'failed', last_error = 'lease expired' "
-            "WHERE queue = ? AND status = 'running' AND locked_until < ? "
+            "UPDATE jobs SET status = 'failed', last_error = 'lease expired', "
+            "finished_at = locked_until WHERE queue = ? AND status = 'running' AND locked_until < ? "
             "AND attempts >= max_attempts",
             (self.name, now),
         )
@@ -108,26 +109,27 @@ class Queue:
         # returns False if the job is not ours anymore (lease expired and
         # somebody else took it)
         cur = self.conn.execute(
-            "UPDATE jobs SET status = 'done', locked_until = NULL "
-            "WHERE id = ? AND status = 'running' AND attempts = ?",
-            (job.id, job.attempts),
+            "UPDATE jobs SET status = 'done', locked_until = NULL, "
+            "finished_at = ? WHERE id = ? AND status = 'running' AND attempts = ?",
+            (self.clock(), job.id, job.attempts),
         )
         return cur.rowcount == 1
 
     def fail(self, job, error=None, retry_in=None, retry=True):
         # put the job back, or give up after max_attempts
+        now = self.clock()
         if not retry or job.attempts >= job.max_attempts:
-            status, run_at = "failed", None
+            status, run_at, finished_at = "failed", None, now
         else:
             if retry_in is None:
                 # 5s, 10s, 20s, 40s ... but not more than max_backoff
                 retry_in = min(self.backoff * 2 ** (job.attempts - 1), self.max_backoff)
-            status, run_at = "ready", self.clock() + retry_in
+            status, run_at, finished_at = "ready", now + retry_in, None
         cur = self.conn.execute(
             "UPDATE jobs SET status = ?, last_error = ?, "
-            "run_at = COALESCE(?, run_at), locked_until = NULL "
+            "run_at = COALESCE(?, run_at), locked_until = NULL, finished_at = ? "
             "WHERE id = ? AND status = 'running' AND attempts = ?",
-            (status, error, run_at, job.id, job.attempts),
+            (status, error, run_at, finished_at, job.id, job.attempts),
         )
         return cur.rowcount == 1
 
@@ -141,6 +143,15 @@ class Queue:
         for status, n in rows:
             counts[status] = n
         return counts
+
+    def retry_failed(self):
+        # give failed jobs one more chance, e.g. after a bug fix
+        cur = self.conn.execute(
+            "UPDATE jobs SET status = 'ready', attempts = 0, run_at = ?, "
+            "finished_at = NULL WHERE queue = ? AND status = 'failed'",
+            (self.clock(), self.name),
+        )
+        return cur.rowcount
 
     def __len__(self):
         # jobs that are waiting, including delayed ones

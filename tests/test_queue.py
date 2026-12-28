@@ -171,3 +171,22 @@ def test_stats():
     q.get()
     assert q.stats() == {"ready": 1, "running": 1, "done": 1, "failed": 0}
     assert len(q) == 1
+
+
+def test_finished_at_is_set():
+    clock = FakeClock()
+    q = Queue(":memory:", clock=clock)
+    q.put("ok")
+    q.ack(q.get())
+    assert q.conn.execute("SELECT finished_at FROM jobs").fetchone()[0] == 1000
+
+
+def test_retry_failed():
+    q = Queue(":memory:")
+    q.put("bad", max_attempts=1)
+    q.fail(q.get(), "boom")
+    assert q.get() is None
+    assert q.retry_failed() == 1
+    job = q.get()
+    assert job.name == "bad"
+    assert job.attempts == 1
