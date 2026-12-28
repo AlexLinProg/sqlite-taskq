@@ -131,5 +131,20 @@ class Queue:
         )
         return cur.rowcount == 1
 
+    def stats(self):
+        # {'ready': 3, 'running': 1, 'done': 10, 'failed': 0}
+        counts = {"ready": 0, "running": 0, "done": 0, "failed": 0}
+        rows = self.conn.execute(
+            "SELECT status, COUNT(*) FROM jobs WHERE queue = ? GROUP BY status",
+            (self.name,),
+        )
+        for status, n in rows:
+            counts[status] = n
+        return counts
+
+    def __len__(self):
+        # jobs that are waiting, including delayed ones
+        return self.stats()["ready"]
+
     def close(self):
         self.conn.close()

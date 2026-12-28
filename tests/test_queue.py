@@ -161,3 +161,13 @@ def test_named_queues(tmp_path):
     assert reports.get().name == "build"
     assert reports.get() is None
     assert emails.get().name == "send"
+
+
+def test_stats():
+    q = Queue(":memory:")
+    for _ in range(3):
+        q.put("x")
+    q.ack(q.get())
+    q.get()
+    assert q.stats() == {"ready": 1, "running": 1, "done": 1, "failed": 0}
+    assert len(q) == 1
