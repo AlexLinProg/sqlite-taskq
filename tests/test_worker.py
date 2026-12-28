@@ -85,3 +85,54 @@ def test_stop_from_task():
         q.put("add", i)
     w.run()
     assert seen == [0, 1, 2]
+
+
+def test_threads_take_each_job_once(tmp_path):
+    import threading
+
+    db = str(tmp_path / "jobs.db")
+    q = Queue(db)
+    for i in range(200):
+        q.put("add", i)
+
+    seen = []
+    lock = threading.Lock()
+
+    def run():
+        # each thread has its own connection, like separate processes
+        w = Worker(Queue(db))
+
+        @w.task()
+        def add(payload):
+            with lock:
+                seen.append(payload)
+
+        w.run(burst=True)
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert sorted(seen) == list(range(200))
+
+
+def test_shared_queue_between_threads():
+    import threading
+
+    q = Queue(":memory:")
+    for i in range(100):
+        q.put("add", i)
+    seen = []
+    w = Worker(q)
+
+    @w.task()
+    def add(payload):
+        seen.append(payload)
+
+    threads = [threading.Thread(target=w.run, kwargs={"burst": True}) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert sorted(seen) == list(range(100))

@@ -1,5 +1,7 @@
+import functools
 import json
 import sqlite3
+import threading
 import time
 
 from .job import Job
@@ -24,6 +26,15 @@ CREATE INDEX IF NOT EXISTS jobs_pick ON jobs (queue, status, priority DESC, run_
 """
 
 
+def locked(fn):
+    # one sqlite connection can't be used by two threads at the same time
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return fn(self, *args, **kwargs)
+    return wrapper
+
+
 class Queue:
     def __init__(self, path, name="default", lease=300, backoff=5, max_backoff=3600,
                  clock=time.time):
@@ -36,12 +47,16 @@ class Queue:
         # clock can be replaced in tests, so we don't need sleep()
         self.clock = clock
         # autocommit, transactions are opened by hand where needed
-        self.conn = sqlite3.connect(path, isolation_level=None, timeout=30)
+        self._lock = threading.RLock()
+        self.conn = sqlite3.connect(
+            path, isolation_level=None, timeout=30, check_same_thread=False
+        )
         # WAL lets readers work while a worker writes
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
 
+    @locked
     def put(self, name, payload=None, priority=0, delay=0, run_at=None,
             max_attempts=3):
         # bigger priority goes first
@@ -56,6 +71,7 @@ class Queue:
         )
         return cur.lastrowid
 
+    @locked
     def get(self):
         # BEGIN IMMEDIATE so two workers can't take the same job
         self.conn.execute("BEGIN IMMEDIATE")
@@ -105,6 +121,7 @@ class Queue:
             (self.name, now),
         )
 
+    @locked
     def ack(self, job):
         # returns False if the job is not ours anymore (lease expired and
         # somebody else took it)
@@ -115,6 +132,7 @@ class Queue:
         )
         return cur.rowcount == 1
 
+    @locked
     def fail(self, job, error=None, retry_in=None, retry=True):
         # put the job back, or give up after max_attempts
         now = self.clock()
@@ -133,6 +151,7 @@ class Queue:
         )
         return cur.rowcount == 1
 
+    @locked
     def stats(self):
         # {'ready': 3, 'running': 1, 'done': 10, 'failed': 0}
         counts = {"ready": 0, "running": 0, "done": 0, "failed": 0}
@@ -144,6 +163,7 @@ class Queue:
             counts[status] = n
         return counts
 
+    @locked
     def retry_failed(self):
         # give failed jobs one more chance, e.g. after a bug fix
         cur = self.conn.execute(
@@ -157,5 +177,6 @@ class Queue:
         # jobs that are waiting, including delayed ones
         return self.stats()["ready"]
 
+    @locked
     def close(self):
         self.conn.close()
