@@ -36,8 +36,8 @@ def locked(fn):
 
 
 class Queue:
-    def __init__(self, path, name="default", lease=300, backoff=5, max_backoff=3600,
-                 clock=time.time):
+    def __init__(self, path, name="default", lease=300, backoff=5,
+                 max_backoff=3600, clock=time.time):
         # several queues can live in one db file, name tells them apart
         self.name = name
         # lease: how long a worker can hold a job before we think it died
@@ -141,7 +141,9 @@ class Queue:
         else:
             if retry_in is None:
                 # 5s, 10s, 20s, 40s ... but not more than max_backoff
-                retry_in = min(self.backoff * 2 ** (job.attempts - 1), self.max_backoff)
+                retry_in = min(
+                    self.backoff * 2 ** (job.attempts - 1), self.max_backoff
+                )
             status, run_at, finished_at = "ready", now + retry_in, None
         cur = self.conn.execute(
             "UPDATE jobs SET status = ?, last_error = ?, "

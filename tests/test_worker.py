@@ -130,7 +130,9 @@ def test_shared_queue_between_threads():
     def add(payload):
         seen.append(payload)
 
-    threads = [threading.Thread(target=w.run, kwargs={"burst": True}) for _ in range(4)]
+    threads = [
+        threading.Thread(target=w.run, kwargs={"burst": True}) for _ in range(4)
+    ]
     for t in threads:
         t.start()
     for t in threads:
